@@ -1,4 +1,6 @@
 #include <Geode/Geode.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
 #include <queue>
 #include <chrono>
 #include <string>
@@ -6,10 +8,9 @@
 using namespace geode::prelude;
 
 // Click Super Frames
-// idea simple: el juego corre a 60/120/240 fps pero tu mouse
-// clickea cuando quiere. Si clickeas entre 2 frames, vanilla
-// lo pierde y se siente como "aprete y no salto".
-// aca guardo los clicks con su hora y los meto en el update.
+// el juego va a 60/120/240 fps pero el mouse clickea cuando quiere
+// si clickeas entre 2 frames, vanilla lo pierde y sentis que apretaste y no salto
+// aca guardo los clicks y los meto en el update
 
 struct Click {
     bool abajo;
@@ -19,17 +20,13 @@ struct Click {
 
 static std::queue<Click> cola;
 
-// este es el que ya le metimos al juego en update
 static bool sosteniendo = false;
-// este es el que esta en la cola esperando a entrar
-// si no lo separo, el doble click entra 2 veces antes del update
 static bool apretadoPendiente = false;
 
 static double ultimoReal = 0;
 static bool ultimoEstado = false;
 static bool primerClick = true;
 
-// cache del modo, para no pedir el setting en cada frame
 static std::string modoCache = "cbf";
 static double ultimoCheckModo = 0;
 
@@ -37,8 +34,6 @@ static double ultimoCos = 0;
 static double inicioSeg = 0;
 static int clicksSeg = 0;
 
-// para la pausa: si pausas apretando y soltas en el menu,
-// el juego queda creyendo que seguis apretando
 static bool pausoApretado = false;
 static double horaResume = 0;
 static bool esperandoSoltarPostPausa = false;
@@ -53,13 +48,15 @@ static void limpiar() {
     sosteniendo = false;
     apretadoPendiente = false;
     clicksSeg = 0;
+    ultimoCos = 0;
+    inicioSeg = 0;
     pausoApretado = false;
     esperandoSoltarPostPausa = false;
 }
 
 static std::string modo() {
     double t = ahora();
-    // reviso 1 vez por segundo, no 60 llamadas por frame
+    // no tiene sentido pedir el setting 60 veces por segundo
     if (t - ultimoCheckModo > 1.0 || modoCache.empty()) {
         ultimoCheckModo = t;
         modoCache = Mod::get()->getSettingValue<std::string>("input-mode");
@@ -79,10 +76,8 @@ class $modify(PlayLayer) {
     void update(float dt) {
         std::string m = modo();
 
-        // modo off con cola llena
-        // si pasas a off con un click en cola, esa cola nunca se vacia
-        // y cuando volves a cbf te entra un click viejo de golpe
         if (m == "off") {
+            // si pasas a off con un click en cola, despues te entra viejo de golpe
             if (!cola.empty()) {
                 limpiar();
             }
@@ -98,9 +93,8 @@ class $modify(PlayLayer) {
                 clicksSeg = 0;
             }
 
-            // si volvi de pausa apretando y pasaron 0.3s sin que llegue
-            // un soltar real, es porque lo solto en el menu. Lo suelto yo.
-            // si sigue apretando de verdad, el juego manda otro push y no entra aca
+            // pausaste apretando y soltaste en el menu, el juego queda creyendo que seguis apretando
+            // si pasan 0.3s sin que llegue un soltar de verdad, lo suelto yo
             if (esperandoSoltarPostPausa && tAhora - horaResume > 0.3) {
                 esperandoSoltarPostPausa = false;
                 if (sosteniendo && !apretadoPendiente) {
@@ -112,11 +106,8 @@ class $modify(PlayLayer) {
                 Click c = cola.front();
                 cola.pop();
 
-                // COS: uso c.cuando, no tAhora
                 if (m == "cos" && c.abajo) {
                     if (c.cuando - ultimoCos < 1.0 / 240.0) {
-                        // si lo descarto, libero el pendiente
-                        // si no, el proximo click no entra
                         apretadoPendiente = sosteniendo;
                         continue;
                     }
@@ -128,26 +119,21 @@ class $modify(PlayLayer) {
                     clicksSeg++;
                 }
 
-                // FIX: va GJBaseGameLayer::, no PlayLayer::
-                // PlayLayer no tiene pushButton/releaseButton, los tiene la base.
-                // Y el 2do param es player2, no down. false = jugador 1.
                 if (c.abajo) {
                     if (sosteniendo) {
                         apretadoPendiente = sosteniendo;
                         continue;
                     }
-                    GJBaseGameLayer::pushButton(c.boton, false);
+                    PlayLayer::pushButton(c.boton, false);
                     sosteniendo = true;
                 } else {
                     if (!sosteniendo) {
                         apretadoPendiente = false;
                         continue;
                     }
-                    GJBaseGameLayer::releaseButton(c.boton, false);
+                    PlayLayer::releaseButton(c.boton, false);
                     sosteniendo = false;
                 }
-                // despues de aplicar, pendiente = lo que quedo
-                // este es el UNICO lugar que sincroniza pendiente con sosteniendo
                 apretadoPendiente = sosteniendo;
             }
         }
@@ -159,19 +145,17 @@ class $modify(PlayLayer) {
         std::string m = modo();
 
         if (m == "off" || id != 0) {
-            GJBaseGameLayer::pushButton(id, player2);
+            PlayLayer::pushButton(id, player2);
             return;
         }
 
         double t = ahora();
 
-        // aca NO uso 'player2' para saber el estado.
-        // en pushButton, el estado siempre es abajo = true.
+        // apretar-apretar en menos de 3ms es el mouse mandando doble
         if (!primerClick && ultimoEstado == true && t - ultimoReal < 0.003) {
-            return; // apretar-apretar en <3ms = mouse berreta
+            return;
         }
 
-        // si ya hay un apretar en cola, no meto otro
         if (apretadoPendiente) return;
 
         primerClick = false;
@@ -179,8 +163,6 @@ class $modify(PlayLayer) {
         ultimoEstado = true;
         apretadoPendiente = true;
 
-        // si volvi de pausa y llega un push real, era que seguia apretando
-        // cancelo el soltar automatico
         esperandoSoltarPostPausa = false;
 
         cola.push({true, t, id});
@@ -190,39 +172,33 @@ class $modify(PlayLayer) {
         std::string m = modo();
 
         if (m == "off" || id != 0) {
-            GJBaseGameLayer::releaseButton(id, player2);
+            PlayLayer::releaseButton(id, player2);
             return;
         }
 
         double t = ahora();
 
-        // mismo arreglo: en release, el estado siempre es arriba = false
+        // mismo tema, soltar-soltar en menos de 3ms es fantasma
         if (!primerClick && ultimoEstado == false && t - ultimoReal < 0.003) {
-            return; // soltar-soltar en <3ms = fantasma
+            return;
         }
 
         primerClick = false;
         ultimoReal = t;
         ultimoEstado = false;
 
-        // FIX releaseButton: antes aca ponia apretadoPendiente = false
-        // apenas llegaba el soltar, aunque todavia habia un apretar
-        // en cola sin procesar. Eso dejaba entrar un apretar duplicado
-        // si el mouse mandaba otro push en esos milisegundos.
-        // Ahora NO lo toco. Lo sincroniza solo el update al final del while.
-        // Si no hay apretar en cola, ya vale false de antes, no cambia nada.
+        // ojo: aca NO toco apretadoPendiente, lo arregla solo el update
+        // antes lo ponia en false y dejaba entrar un apretar duplicado
 
         esperandoSoltarPostPausa = false;
 
-        // si no hay nada apretado ni en cola, no guardo un soltar al pedo
         if (!sosteniendo && cola.empty()) return;
 
         cola.push({false, t, id});
     }
 
     void resetLevel() {
-        // si moris con el click apretado, revivis saltando solo
-        // lo vi mil veces en niveles de wave
+        // si moris apretado revivis saltando solo, pasa un monton en wave
         limpiar();
         PlayLayer::resetLevel();
     }
@@ -239,8 +215,7 @@ class $modify(PlayLayer) {
 
     void resume() {
         if (pausoApretado) {
-            // no suelto aca de una, porque capaz sigue apretando
-            // espero 0.3s en update y si no llego soltar real, lo suelto yo
+            // no lo suelto de una, capaz sigue apretando de verdad
             esperandoSoltarPostPausa = true;
             horaResume = ahora();
             pausoApretado = false;
@@ -248,22 +223,19 @@ class $modify(PlayLayer) {
         PlayLayer::resume();
     }
 
-    void onPracticeMode(bool p0) {
+    void togglePracticeMode(bool p0) {
         limpiar();
-        PlayLayer::onPracticeMode(p0);
+        PlayLayer::togglePracticeMode(p0);
     }
-};
 
-class $modify(GJBaseGameLayer) {
-    void loadCheckpoint() {
-        // si no limpio aca, el click de antes de morir te hace
-        // saltar apenas revivis en el checkpoint
+    void loadCheckpoint(bool p0) {
+        // si no limpio aca, el click de antes de morir te hace saltar al revivir
         limpiar();
-        GJBaseGameLayer::loadCheckpoint();
+        PlayLayer::loadCheckpoint(p0);
     }
 
     void deleteCheckpoint() {
         limpiar();
-        GJBaseGameLayer::deleteCheckpoint();
+        PlayLayer::deleteCheckpoint();
     }
 };
