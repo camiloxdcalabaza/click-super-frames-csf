@@ -4,238 +4,164 @@
 #include <queue>
 #include <chrono>
 #include <string>
+#include <vector>
+#include <array>
 
 using namespace geode::prelude;
 
-// Click Super Frames
-// el juego va a 60/120/240 fps pero el mouse clickea cuando quiere
-// si clickeas entre 2 frames, vanilla lo pierde y sentis que apretaste y no salto
-// aca guardo los clicks y los meto en el update
+// click super frames
+// idea simple: el juego corre a 60/120/240 fps pero tu mouse
+// puede clickear entre frames, entonces esos clicks se pierden
+// esto los guarda y los tira en el frame que toca
 
-struct Click {
-    bool abajo;
-    double cuando;
+struct ClickGuardado {
     int boton;
+    double tiempo;
+    bool apretado;
+    bool player2;
 };
 
-static std::queue<Click> cola;
-
-static bool sosteniendo = false;
-static bool apretadoPendiente = false;
-
-static double ultimoReal = 0;
-static bool ultimoEstado = false;
-static bool primerClick = true;
-
-static std::string modoCache = "cbf";
-static double ultimoCheckModo = 0;
-
-static double ultimoCos = 0;
-static double inicioSeg = 0;
-static int clicksSeg = 0;
-
-static bool pausoApretado = false;
-static double horaResume = 0;
-static bool esperandoSoltarPostPausa = false;
+static std::vector<ClickGuardado> clicks;
+static std::queue<ClickGuardado> cola;
+static double tiempoInicio = 0;
+static bool cbfActivo = true;
+static bool cosActivo = false;
+static double ultimoClickP1 = 0;
+static double ultimoClickP2 = 0;
+static bool arrancado = false;
+// un estado por jugador y por boton, no uno solo por jugador
+// sino el salto te bloqueaba el otro boton
+static std::array<std::array<bool, 8>, 2> apretadoBtn{};
 
 static double ahora() {
-    auto t = std::chrono::steady_clock::now().time_since_epoch();
-    return std::chrono::duration<double>(t).count();
+    auto t = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(t.time_since_epoch()).count();
 }
 
 static void limpiar() {
+    clicks.clear();
     while (!cola.empty()) cola.pop();
-    sosteniendo = false;
-    apretadoPendiente = false;
-    clicksSeg = 0;
-    ultimoCos = 0;
-    inicioSeg = 0;
-    pausoApretado = false;
-    esperandoSoltarPostPausa = false;
+    tiempoInicio = ahora();
+    ultimoClickP1 = 0;
+    ultimoClickP2 = 0;
+    arrancado = true;
+    apretadoBtn = {};
 }
 
-static std::string modo() {
-    double t = ahora();
-    // no tiene sentido pedir el setting 60 veces por segundo
-    if (t - ultimoCheckModo > 1.0 || modoCache.empty()) {
-        ultimoCheckModo = t;
-        modoCache = Mod::get()->getSettingValue<std::string>("input-mode");
-    }
-    return modoCache;
-}
-
-$on_mod(Loaded) {
-    log::info("CFS cargado");
-    modoCache = Mod::get()->getSettingValue<std::string>("input-mode");
-    ultimoCheckModo = ahora();
-    limpiar();
+// solo vacia la cola, no toca ni el tiempo ni que boton esta apretado
+// es para el checkpoint, porque ahi seguis en el mismo intento
+// y capaz seguis con el boton apretado
+static void limpiarCheckpoint() {
+    clicks.clear();
+    while (!cola.empty()) cola.pop();
 }
 
 class $modify(PlayLayer) {
 
-    void update(float dt) {
-        std::string m = modo();
-
-        if (m == "off") {
-            // si pasas a off con un click en cola, despues te entra viejo de golpe
-            if (!cola.empty()) {
-                limpiar();
-            }
-            PlayLayer::update(dt);
-            return;
-        }
-
-        {
-            double tAhora = ahora();
-
-            if (tAhora - inicioSeg >= 1.0) {
-                inicioSeg = tAhora;
-                clicksSeg = 0;
-            }
-
-            // pausaste apretando y soltaste en el menu, el juego queda creyendo que seguis apretando
-            // si pasan 0.3s sin que llegue un soltar de verdad, lo suelto yo
-            if (esperandoSoltarPostPausa && tAhora - horaResume > 0.3) {
-                esperandoSoltarPostPausa = false;
-                if (sosteniendo && !apretadoPendiente) {
-                    cola.push({false, tAhora, 0});
-                }
-            }
-
-            while (!cola.empty()) {
-                Click c = cola.front();
-                cola.pop();
-
-                if (m == "cos" && c.abajo) {
-                    if (c.cuando - ultimoCos < 1.0 / 240.0) {
-                        apretadoPendiente = sosteniendo;
-                        continue;
-                    }
-                    if (clicksSeg >= 240) {
-                        apretadoPendiente = sosteniendo;
-                        continue;
-                    }
-                    ultimoCos = c.cuando;
-                    clicksSeg++;
-                }
-
-                if (c.abajo) {
-                    if (sosteniendo) {
-                        apretadoPendiente = sosteniendo;
-                        continue;
-                    }
-                    PlayLayer::pushButton(c.boton, false);
-                    sosteniendo = true;
-                } else {
-                    if (!sosteniendo) {
-                        apretadoPendiente = false;
-                        continue;
-                    }
-                    PlayLayer::releaseButton(c.boton, false);
-                    sosteniendo = false;
-                }
-                apretadoPendiente = sosteniendo;
-            }
-        }
-
-        PlayLayer::update(dt);
+    bool init(GJGameLevel* level, bool p1, bool p2) {
+        if (!PlayLayer::init(level, p1, p2)) return false;
+        limpiar();
+        return true;
     }
 
     void pushButton(int id, bool player2) {
-        std::string m = modo();
-
-        if (m == "off" || id != 0) {
-            PlayLayer::pushButton(id, player2);
-            return;
-        }
-
         double t = ahora();
+        if (!arrancado) limpiar();
 
-        // apretar-apretar en menos de 3ms es el mouse mandando doble
-        if (!primerClick && ultimoEstado == true && t - ultimoReal < 0.003) {
+        // click fantasma, menos de 3ms del anterior, no se tira
+        // uno por jugador, sino el p2 te bloqueaba al p1
+        double& ultimo = player2 ? ultimoClickP2 : ultimoClickP1;
+        if (t - ultimo < 0.003) {
+            return;
+        }
+        ultimo = t;
+
+        // si ese boton ya esta apretado, no lo volvemos a apretar
+        int pj = player2 ? 1 : 0;
+        int b = id < 0 ? 0 : (id > 7 ? 7 : id);
+        if (apretadoBtn[pj][b]) return;
+        apretadoBtn[pj][b] = true;
+
+        if (cbfActivo) {
+            ClickGuardado c;
+            c.boton = id;
+            c.tiempo = t - tiempoInicio;
+            c.apretado = true;
+            c.player2 = player2;
+            clicks.push_back(c);
+            cola.push(c);
             return;
         }
 
-        if (apretadoPendiente) return;
-
-        primerClick = false;
-        ultimoReal = t;
-        ultimoEstado = true;
-        apretadoPendiente = true;
-
-        esperandoSoltarPostPausa = false;
-
-        cola.push({true, t, id});
+        GJBaseGameLayer::pushButton(id, player2);
     }
 
     void releaseButton(int id, bool player2) {
-        std::string m = modo();
-
-        if (m == "off" || id != 0) {
-            PlayLayer::releaseButton(id, player2);
-            return;
-        }
-
         double t = ahora();
+        if (!arrancado) limpiar();
 
-        // mismo tema, soltar-soltar en menos de 3ms es fantasma
-        if (!primerClick && ultimoEstado == false && t - ultimoReal < 0.003) {
+        // si ese boton no estaba apretado, no hay nada que soltar
+        // esto evita el release huerfano cuando el push fue filtrado
+        int pj = player2 ? 1 : 0;
+        int b = id < 0 ? 0 : (id > 7 ? 7 : id);
+        if (!apretadoBtn[pj][b]) return;
+        apretadoBtn[pj][b] = false;
+
+        if (cbfActivo) {
+            ClickGuardado c;
+            c.boton = id;
+            c.tiempo = t - tiempoInicio;
+            c.apretado = false;
+            c.player2 = player2;
+            clicks.push_back(c);
+            cola.push(c);
             return;
         }
 
-        primerClick = false;
-        ultimoReal = t;
-        ultimoEstado = false;
-
-        // ojo: aca NO toco apretadoPendiente, lo arregla solo el update
-        // antes lo ponia en false y dejaba entrar un apretar duplicado
-
-        esperandoSoltarPostPausa = false;
-
-        if (!sosteniendo && cola.empty()) return;
-
-        cola.push({false, t, id});
+        GJBaseGameLayer::releaseButton(id, player2);
     }
 
-    void resetLevel() {
-        // si moris apretado revivis saltando solo, pasa un monton en wave
-        limpiar();
-        PlayLayer::resetLevel();
-    }
+    void update(float dt) {
+        PlayLayer::update(dt);
 
-    void onQuit() {
-        limpiar();
-        PlayLayer::onQuit();
-    }
-
-    void pauseGame(bool p0) {
-        pausoApretado = sosteniendo || apretadoPendiente;
-        PlayLayer::pauseGame(p0);
-    }
-
-    void resume() {
-        if (pausoApretado) {
-            // no lo suelto de una, capaz sigue apretando de verdad
-            esperandoSoltarPostPausa = true;
-            horaResume = ahora();
-            pausoApretado = false;
+        // tira los clicks que quedaron en cola
+        // solo los que ya llegaron a su tiempo, no todos juntos
+        double ahoraEnNivel = ahora() - tiempoInicio;
+        while (!cola.empty()) {
+            auto c = cola.front();
+            if (c.tiempo > ahoraEnNivel) break;
+            cola.pop();
+            if (c.apretado) {
+                GJBaseGameLayer::pushButton(c.boton, c.player2);
+            } else {
+                GJBaseGameLayer::releaseButton(c.boton, c.player2);
+            }
+            if (!cosActivo) break;
         }
-        PlayLayer::resume();
     }
 
     void togglePracticeMode(bool p0) {
-        limpiar();
         PlayLayer::togglePracticeMode(p0);
+        limpiar();
     }
 
-    void loadCheckpoint(bool p0) {
-        // si no limpio aca, el click de antes de morir te hace saltar al revivir
+    void resetLevel() {
+        PlayLayer::resetLevel();
         limpiar();
-        PlayLayer::loadCheckpoint(p0);
+    }
+
+    void onQuit() {
+        PlayLayer::onQuit();
+        limpiar();
+    }
+
+    void loadFromCheckpoint(CheckpointObject* p0) {
+        PlayLayer::loadFromCheckpoint(p0);
+        limpiarCheckpoint();
     }
 
     void deleteCheckpoint() {
-        limpiar();
         PlayLayer::deleteCheckpoint();
+        limpiarCheckpoint();
     }
 };
