@@ -93,7 +93,7 @@ class $modify(PlayLayer) {
             return;
         }
 
-        PlayLayer::pushButton(id, player2);
+        GJBaseGameLayer::pushButton(id, player2);
     }
 
     void releaseButton(int id, bool player2) {
@@ -118,7 +118,7 @@ class $modify(PlayLayer) {
             return;
         }
 
-        PlayLayer::releaseButton(id, player2);
+        GJBaseGameLayer::releaseButton(id, player2);
     }
 
     void update(float dt) {
@@ -132,9 +132,9 @@ class $modify(PlayLayer) {
             if (c.tiempo > ahoraEnNivel) break;
             cola.pop();
             if (c.apretado) {
-                PlayLayer::pushButton(c.boton, c.player2);
+                GJBaseGameLayer::pushButton(c.boton, c.player2);
             } else {
-                PlayLayer::releaseButton(c.boton, c.player2);
+                GJBaseGameLayer::releaseButton(c.boton, c.player2);
             }
             if (!cosActivo) break;
         }
