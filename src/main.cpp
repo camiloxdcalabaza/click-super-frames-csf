@@ -58,8 +58,8 @@ static void limpiarCheckpoint() {
 
 class $modify(PlayLayer) {
 
-    bool init(GJGameLevel* level, bool p1, bool p2) {
-        if (!PlayLayer::init(level, p1, p2)) return false;
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         limpiar();
         return true;
     }
@@ -93,7 +93,7 @@ class $modify(PlayLayer) {
             return;
         }
 
-        GJBaseGameLayer::pushButton(id, player2);
+        PlayLayer::pushButton(id, player2);
     }
 
     void releaseButton(int id, bool player2) {
@@ -118,7 +118,7 @@ class $modify(PlayLayer) {
             return;
         }
 
-        GJBaseGameLayer::releaseButton(id, player2);
+        PlayLayer::releaseButton(id, player2);
     }
 
     void update(float dt) {
@@ -132,9 +132,9 @@ class $modify(PlayLayer) {
             if (c.tiempo > ahoraEnNivel) break;
             cola.pop();
             if (c.apretado) {
-                GJBaseGameLayer::pushButton(c.boton, c.player2);
+                PlayLayer::pushButton(c.boton, c.player2);
             } else {
-                GJBaseGameLayer::releaseButton(c.boton, c.player2);
+                PlayLayer::releaseButton(c.boton, c.player2);
             }
             if (!cosActivo) break;
         }
@@ -160,8 +160,4 @@ class $modify(PlayLayer) {
         limpiarCheckpoint();
     }
 
-    void deleteCheckpoint() {
-        PlayLayer::deleteCheckpoint();
-        limpiarCheckpoint();
-    }
 };
