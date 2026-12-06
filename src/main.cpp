@@ -5,7 +5,6 @@
 #include <chrono>
 #include <string>
 #include <vector>
-#include <array>
 
 using namespace geode::prelude;
 
@@ -18,7 +17,6 @@ struct ClickGuardado {
     int boton;
     double tiempo;
     bool apretado;
-    bool player2;
 };
 
 static std::vector<ClickGuardado> clicks;
@@ -26,12 +24,7 @@ static std::queue<ClickGuardado> cola;
 static double tiempoInicio = 0;
 static bool cbfActivo = true;
 static bool cosActivo = false;
-static double ultimoClickP1 = 0;
-static double ultimoClickP2 = 0;
-static bool arrancado = false;
-// un estado por jugador y por boton, no uno solo por jugador
-// sino el salto te bloqueaba el otro boton
-static std::array<std::array<bool, 8>, 2> apretadoBtn{};
+static double ultimoClick = 0;
 
 static double ahora() {
     auto t = std::chrono::steady_clock::now();
@@ -42,99 +35,58 @@ static void limpiar() {
     clicks.clear();
     while (!cola.empty()) cola.pop();
     tiempoInicio = ahora();
-    ultimoClickP1 = 0;
-    ultimoClickP2 = 0;
-    arrancado = true;
-    apretadoBtn = {};
-}
-
-// solo vacia la cola, no toca ni el tiempo ni que boton esta apretado
-// es para el checkpoint, porque ahi seguis en el mismo intento
-// y capaz seguis con el boton apretado
-static void limpiarCheckpoint() {
-    clicks.clear();
-    while (!cola.empty()) cola.pop();
+    ultimoClick = 0;
 }
 
 class $modify(PlayLayer) {
 
-    bool init(GJGameLevel* level, bool dontCreateObjects) {
-        if (!PlayLayer::init(level, dontCreateObjects)) return false;
-        limpiar();
-        return true;
-    }
-
     void pushButton(int id, bool player2) {
+        // si es click fantasma (menos de 3ms del anterior) lo ignoramos
         double t = ahora();
-        if (!arrancado) limpiar();
-
-        // click fantasma, menos de 3ms del anterior, no se tira
-        // uno por jugador, sino el p2 te bloqueaba al p1
-        double& ultimo = player2 ? ultimoClickP2 : ultimoClickP1;
-        if (t - ultimo < 0.003) {
+        if (t - ultimoClick < 0.003 && !cola.empty()) {
+            PlayLayer::pushButton(id, player2);
             return;
         }
-        ultimo = t;
-
-        // si ese boton ya esta apretado, no lo volvemos a apretar
-        int pj = player2 ? 1 : 0;
-        int b = id < 0 ? 0 : (id > 7 ? 7 : id);
-        if (apretadoBtn[pj][b]) return;
-        apretadoBtn[pj][b] = true;
+        ultimoClick = t;
 
         if (cbfActivo) {
             ClickGuardado c;
             c.boton = id;
             c.tiempo = t - tiempoInicio;
             c.apretado = true;
-            c.player2 = player2;
             clicks.push_back(c);
             cola.push(c);
-            return;
         }
 
-        GJBaseGameLayer::pushButton(id, player2);
+        PlayLayer::pushButton(id, player2);
     }
 
     void releaseButton(int id, bool player2) {
         double t = ahora();
-        if (!arrancado) limpiar();
-
-        // si ese boton no estaba apretado, no hay nada que soltar
-        // esto evita el release huerfano cuando el push fue filtrado
-        int pj = player2 ? 1 : 0;
-        int b = id < 0 ? 0 : (id > 7 ? 7 : id);
-        if (!apretadoBtn[pj][b]) return;
-        apretadoBtn[pj][b] = false;
-
         if (cbfActivo) {
             ClickGuardado c;
             c.boton = id;
             c.tiempo = t - tiempoInicio;
             c.apretado = false;
-            c.player2 = player2;
             clicks.push_back(c);
             cola.push(c);
-            return;
         }
 
-        GJBaseGameLayer::releaseButton(id, player2);
+        PlayLayer::releaseButton(id, player2);
     }
 
     void update(float dt) {
         PlayLayer::update(dt);
 
         // tira los clicks que quedaron en cola
-        // solo los que ya llegaron a su tiempo, no todos juntos
-        double ahoraEnNivel = ahora() - tiempoInicio;
+        // si esta el cos, los tira a 240 tps
         while (!cola.empty()) {
             auto c = cola.front();
-            if (c.tiempo > ahoraEnNivel) break;
             cola.pop();
             if (c.apretado) {
-                GJBaseGameLayer::pushButton(c.boton, c.player2);
+                PlayLayer::pushButton(c.boton, false);
             } else {
-                GJBaseGameLayer::releaseButton(c.boton, c.player2);
+                PlayLayer::releaseButton(c.boton, false);
             }
             if (!cosActivo) break;
         }
@@ -157,7 +109,16 @@ class $modify(PlayLayer) {
 
     void loadFromCheckpoint(CheckpointObject* p0) {
         PlayLayer::loadFromCheckpoint(p0);
-        limpiarCheckpoint();
+        limpiar();
     }
 
+    void deleteCheckpoint() {
+        PlayLayer::deleteCheckpoint();
+        limpiar();
+    }
+
+    void onPause() {
+        PlayLayer::onPause();
+        limpiar();
+    }
 };
