@@ -1,6 +1,5 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
-#include <Geode/modify/GJBaseGameLayer.hpp>
 #include <queue>
 #include <chrono>
 #include <string>
@@ -38,15 +37,13 @@ static void limpiar() {
     ultimoClick = 0;
 }
 
-// pushButton y releaseButton son de GJBaseGameLayer, no de PlayLayer
-// por eso van en un $modify(GJBaseGameLayer) aparte
-class $modify(GJBaseGameLayer) {
+class $modify(PlayLayer) {
 
     void pushButton(int id, bool player2) {
         // si es click fantasma (menos de 3ms del anterior) lo ignoramos
         double t = ahora();
         if (t - ultimoClick < 0.003 && !cola.empty()) {
-            GJBaseGameLayer::pushButton(id, player2);
+            PlayLayer::pushButton(id, player2);
             return;
         }
         ultimoClick = t;
@@ -60,7 +57,7 @@ class $modify(GJBaseGameLayer) {
             cola.push(c);
         }
 
-        GJBaseGameLayer::pushButton(id, player2);
+        PlayLayer::pushButton(id, player2);
     }
 
     void releaseButton(int id, bool player2) {
@@ -74,10 +71,11 @@ class $modify(GJBaseGameLayer) {
             cola.push(c);
         }
 
-        GJBaseGameLayer::releaseButton(id, player2);
+        PlayLayer::releaseButton(id, player2);
     }
+
     void update(float dt) {
-        GJBaseGameLayer::update(dt);
+        PlayLayer::update(dt);
 
         // tira los clicks que quedaron en cola
         // si esta el cos, los tira a 240 tps
@@ -85,16 +83,13 @@ class $modify(GJBaseGameLayer) {
             auto c = cola.front();
             cola.pop();
             if (c.apretado) {
-                GJBaseGameLayer::pushButton(c.boton, false);
+                PlayLayer::pushButton(c.boton, false);
             } else {
-                GJBaseGameLayer::releaseButton(c.boton, false);
+                PlayLayer::releaseButton(c.boton, false);
             }
             if (!cosActivo) break;
         }
     }
-};
-
-class $modify(PlayLayer) {
 
     void togglePracticeMode(bool p0) {
         PlayLayer::togglePracticeMode(p0);
@@ -116,4 +111,13 @@ class $modify(PlayLayer) {
         limpiar();
     }
 
+    void deleteCheckpoint() {
+        PlayLayer::deleteCheckpoint();
+        limpiar();
+    }
+
+    void onPause() {
+        PlayLayer::onPause();
+        limpiar();
+    }
 };
