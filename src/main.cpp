@@ -38,13 +38,15 @@ static void limpiar() {
     ultimoClick = 0;
 }
 
-class $modify(PlayLayer) {
+// pushButton y releaseButton son de GJBaseGameLayer, no de PlayLayer
+// por eso van en un $modify(GJBaseGameLayer) aparte
+class $modify(GJBaseGameLayer) {
 
     void pushButton(int id, bool player2) {
         // si es click fantasma (menos de 3ms del anterior) lo ignoramos
         double t = ahora();
         if (t - ultimoClick < 0.003 && !cola.empty()) {
-            PlayLayer::pushButton(id, player2);
+            GJBaseGameLayer::pushButton(id, player2);
             return;
         }
         ultimoClick = t;
@@ -58,7 +60,7 @@ class $modify(PlayLayer) {
             cola.push(c);
         }
 
-        PlayLayer::pushButton(id, player2);
+        GJBaseGameLayer::pushButton(id, player2);
     }
 
     void releaseButton(int id, bool player2) {
@@ -72,11 +74,10 @@ class $modify(PlayLayer) {
             cola.push(c);
         }
 
-        PlayLayer::releaseButton(id, player2);
+        GJBaseGameLayer::releaseButton(id, player2);
     }
-
     void update(float dt) {
-        PlayLayer::update(dt);
+        GJBaseGameLayer::update(dt);
 
         // tira los clicks que quedaron en cola
         // si esta el cos, los tira a 240 tps
@@ -84,13 +85,16 @@ class $modify(PlayLayer) {
             auto c = cola.front();
             cola.pop();
             if (c.apretado) {
-                PlayLayer::pushButton(c.boton, false);
+                GJBaseGameLayer::pushButton(c.boton, false);
             } else {
-                PlayLayer::releaseButton(c.boton, false);
+                GJBaseGameLayer::releaseButton(c.boton, false);
             }
             if (!cosActivo) break;
         }
     }
+};
+
+class $modify(PlayLayer) {
 
     void togglePracticeMode(bool p0) {
         PlayLayer::togglePracticeMode(p0);
@@ -112,13 +116,4 @@ class $modify(PlayLayer) {
         limpiar();
     }
 
-    void deleteCheckpoint() {
-        PlayLayer::deleteCheckpoint();
-        limpiar();
-    }
-
-    void onPause() {
-        PlayLayer::onPause();
-        limpiar();
-    }
 };
