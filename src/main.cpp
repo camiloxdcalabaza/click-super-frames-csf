@@ -4,120 +4,152 @@
 #include <chrono>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 using namespace geode::prelude;
 
-// click super frames
-// idea simple: el juego corre a 60/120/240 fps pero tu mouse
-// puede clickear entre frames, entonces esos clicks se pierden
-// esto los guarda y los tira en el frame que toca
-
-struct ClickGuardado {
-    int boton;
-    double tiempo;
-    bool apretado;
+struct Click {
+    int button;
+    double time;
+    bool pressed;
+    bool player2;
 };
 
-static std::vector<ClickGuardado> clicks;
-static std::queue<ClickGuardado> cola;
-static double tiempoInicio = 0;
-static bool cbfActivo = true;
-static bool cosActivo = false;
-static double ultimoClick = 0;
+static std::vector<Click> clicks;
+static std::queue<Click> q;
+static std::vector<Click> held;
+static double start = 0;
+static double lastCos = 0;
 
-static double ahora() {
+static double now() {
     auto t = std::chrono::steady_clock::now();
     return std::chrono::duration<double>(t.time_since_epoch()).count();
 }
 
-static void limpiar() {
+static void clear(PlayLayer* self) {
+    // primero se vacia la cola, si no el hook de release tira todo
     clicks.clear();
-    while (!cola.empty()) cola.pop();
-    tiempoInicio = ahora();
-    ultimoClick = 0;
+    while (!q.empty()) q.pop();
+    if (self) {
+        for (auto& h : held) {
+            self->PlayLayer::releaseButton(h.button, h.player2);
+        }
+    }
+    held.clear();
+    start = now();
+    lastCos = 0;
+}
+
+static std::string mode() {
+    return Mod::get()->getSettingValue<std::string>("input-mode");
+}
+
+static bool air(PlayLayer* self, bool p2) {
+    // aca era m_player, va m_player1
+    PlayerObject* p = p2 ? self->m_player2 : self->m_player1;
+    if (!p) return false;
+    if (p->m_isShip) return false;
+    if (p->m_isDart) return false;
+    if (p->m_isBird) return false;
+    if (p->m_isBall) return false;
+    if (p->m_isSpider) return false;
+    if (p->m_isSwing) return false;
+    return !p->m_isOnGround;
 }
 
 class $modify(PlayLayer) {
-
-    void pushButton(int id, bool player2) {
-        // si es click fantasma (menos de 3ms del anterior) lo ignoramos
-        double t = ahora();
-        if (t - ultimoClick < 0.003 && !cola.empty()) {
-            PlayLayer::pushButton(id, player2);
+    void pushButton(int id, bool p2) {
+        if (mode() == "off") {
+            PlayLayer::pushButton(id, p2);
             return;
         }
-        ultimoClick = t;
+        if (air(this, p2)) return;
+        if (!q.empty()) return;
 
-        if (cbfActivo) {
-            ClickGuardado c;
-            c.boton = id;
-            c.tiempo = t - tiempoInicio;
-            c.apretado = true;
-            clicks.push_back(c);
-            cola.push(c);
-        }
-
-        PlayLayer::pushButton(id, player2);
+        Click c;
+        c.button = id;
+        c.time = now() - start;
+        c.pressed = true;
+        c.player2 = p2;
+        clicks.push_back(c);
+        q.push(c);
     }
 
-    void releaseButton(int id, bool player2) {
-        double t = ahora();
-        if (cbfActivo) {
-            ClickGuardado c;
-            c.boton = id;
-            c.tiempo = t - tiempoInicio;
-            c.apretado = false;
-            clicks.push_back(c);
-            cola.push(c);
+    void releaseButton(int id, bool p2) {
+        if (mode() == "off") {
+            PlayLayer::releaseButton(id, p2);
+            return;
         }
+        if (!q.empty()) return;
 
-        PlayLayer::releaseButton(id, player2);
+        Click c;
+        c.button = id;
+        c.time = now() - start;
+        c.pressed = false;
+        c.player2 = p2;
+        clicks.push_back(c);
+        q.push(c);
     }
 
     void update(float dt) {
         PlayLayer::update(dt);
+        if (q.empty()) return;
+        if (mode() == "off") {
+            clear(this);
+            return;
+        }
 
-        // tira los clicks que quedaron en cola
-        // si esta el cos, los tira a 240 tps
-        while (!cola.empty()) {
-            auto c = cola.front();
-            cola.pop();
-            if (c.apretado) {
-                PlayLayer::pushButton(c.boton, false);
+        // aca estaba la lambda rota, va asi
+        auto fire = [&](Click c) {
+            if (c.pressed) {
+                PlayLayer::pushButton(c.button, c.player2);
+                held.push_back(c);
             } else {
-                PlayLayer::releaseButton(c.boton, false);
+                PlayLayer::releaseButton(c.button, c.player2);
+                held.erase(
+                    std::remove_if(held.begin(), held.end(),
+                        [&](Click& h) { return h.button == c.button && h.player2 == c.player2; }),
+                    held.end()
+                );
             }
-            if (!cosActivo) break;
+        };
+
+        if (mode() == "cos") {
+            if (now() - lastCos >= (1.0 / 240.0)) {
+                auto c = q.front();
+                q.pop();
+                lastCos = now();
+                fire(c);
+            }
+        } else {
+            auto c = q.front();
+            q.pop();
+            fire(c);
         }
     }
 
     void togglePracticeMode(bool p0) {
         PlayLayer::togglePracticeMode(p0);
-        limpiar();
+        clear(this);
     }
-
     void resetLevel() {
         PlayLayer::resetLevel();
-        limpiar();
+        clear(this);
     }
-
     void onQuit() {
         PlayLayer::onQuit();
-        limpiar();
+        clear(this);
     }
-
-    void loadFromCheckpoint(CheckpointObject* p0) {
-        PlayLayer::loadFromCheckpoint(p0);
-        limpiar();
+    void pauseGame(bool p0) {
+        PlayLayer::pauseGame(p0);
+        clear(this);
     }
-
-    void deleteCheckpoint() {
-        PlayLayer::deleteCheckpoint();
-        limpiar();
+    void loadLastCheckpoint() {
+        PlayLayer::loadLastCheckpoint();
+        clear(this);
     }
-
-    void onPause() {
-        PlayLayer::onPause();
-        limpiar();
+    void removeLastCheckpoint() {
+        PlayLayer::removeLastCheckpoint();
+        clear(this);
     }
 };
