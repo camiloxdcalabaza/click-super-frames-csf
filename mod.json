@@ -1,13 +1,13 @@
 {
-  "geode": "6.1.0",
+  "geode": "v6.1.0",
   "gd": {
     "win": "2.2091"
   },
-  "version": "v1.0.1",
+  "version": "v1.0.0",
   "id": "camiloxdcalabaza.click-super-frames",
   "name": "Click Super Frames",
   "developer": "camiloxdcalabaza",
-  "description": "CBF + COS + misc bugfixes + mas fps. clicks que no se pierden.",
+  "description": "Click between frames. Max 1 click per frame, no air jumps.",
   "repository": "https://github.com/camiloxdcalabaza/click-super-frames-csf",
   "issues": {
     "url": "https://github.com/camiloxdcalabaza/click-super-frames-csf/issues"
@@ -15,9 +15,12 @@
   "tags": ["gameplay", "performance"],
   "dependencies": {
     "geode.node-ids": {
-      "version": ">=v1.24.0-beta.1",
-      "importance": "required"
+      "version": ">=v1.25.1",
+      "required": true
     }
+  },
+  "incompatibilities": {
+    "syzzi.click_between_frames": ">=v1.0.0"
   },
   "settings": {
     "input-mode": {
@@ -25,7 +28,7 @@
       "default": "cbf",
       "one-of": ["cbf", "cos", "off"],
       "name": "Modo",
-      "description": "cbf = ilimitado, cos = legal 240tps, off = normal"
+      "description": "cbf = click donde quieras, 1 por frame, cos = 240tps, off = normal"
     }
   }
 }
