@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
 #include <queue>
 #include <chrono>
 #include <string>
@@ -10,7 +11,6 @@ using namespace geode::prelude;
 
 struct Click {
     int button;
-    double time;
     bool pressed;
     bool player2;
 };
@@ -20,32 +20,18 @@ static std::queue<Click> q;
 static std::vector<Click> held;
 static double start = 0;
 static double lastCos = 0;
+static bool firing = false;
 
 static double now() {
     auto t = std::chrono::steady_clock::now();
     return std::chrono::duration<double>(t.time_since_epoch()).count();
 }
 
-static void clear(PlayLayer* self) {
-    // primero se vacia la cola, si no el hook de release tira todo
-    clicks.clear();
-    while (!q.empty()) q.pop();
-    if (self) {
-        for (auto& h : held) {
-            self->PlayLayer::releaseButton(h.button, h.player2);
-        }
-    }
-    held.clear();
-    start = now();
-    lastCos = 0;
-}
-
 static std::string mode() {
     return Mod::get()->getSettingValue<std::string>("input-mode");
 }
 
-static bool air(PlayLayer* self, bool p2) {
-    // aca era m_player, va m_player1
+static bool air(GJBaseGameLayer* self, bool p2) {
     PlayerObject* p = p2 ? self->m_player2 : self->m_player1;
     if (!p) return false;
     if (p->m_isShip) return false;
@@ -57,40 +43,48 @@ static bool air(PlayLayer* self, bool p2) {
     return !p->m_isOnGround;
 }
 
+static void clear(GJBaseGameLayer* self) {
+    clicks.clear();
+    while (!q.empty()) q.pop();
+    if (self) {
+        firing = true;
+        for (auto& h : held) {
+            self->handleButton(false, h.button, !h.player2);
+        }
+        firing = false;
+    }
+    held.clear();
+    start = now();
+    lastCos = 0;
+}
+
+class $modify(GJBaseGameLayer) {
+    void handleButton(bool down, int button, bool player1) {
+        if (firing || mode() == "off") {
+            GJBaseGameLayer::handleButton(down, button, player1);
+            return;
+        }
+
+        bool p2 = !player1;
+
+        if (down && air(this, p2)) return;
+
+        if (down) {
+            for (auto& h : held) {
+                if (h.button == button && h.player2 == p2) return;
+            }
+        }
+
+        Click c;
+        c.button = button;
+        c.pressed = down;
+        c.player2 = p2;
+        clicks.push_back(c);
+        q.push(c);
+    }
+};
+
 class $modify(PlayLayer) {
-    void pushButton(int id, bool p2) {
-        if (mode() == "off") {
-            PlayLayer::pushButton(id, p2);
-            return;
-        }
-        if (air(this, p2)) return;
-        if (!q.empty()) return;
-
-        Click c;
-        c.button = id;
-        c.time = now() - start;
-        c.pressed = true;
-        c.player2 = p2;
-        clicks.push_back(c);
-        q.push(c);
-    }
-
-    void releaseButton(int id, bool p2) {
-        if (mode() == "off") {
-            PlayLayer::releaseButton(id, p2);
-            return;
-        }
-        if (!q.empty()) return;
-
-        Click c;
-        c.button = id;
-        c.time = now() - start;
-        c.pressed = false;
-        c.player2 = p2;
-        clicks.push_back(c);
-        q.push(c);
-    }
-
     void update(float dt) {
         PlayLayer::update(dt);
         if (q.empty()) return;
@@ -99,19 +93,20 @@ class $modify(PlayLayer) {
             return;
         }
 
-        // aca estaba la lambda rota, va asi
         auto fire = [&](Click c) {
+            firing = true;
             if (c.pressed) {
-                PlayLayer::pushButton(c.button, c.player2);
+                this->handleButton(true, c.button, !c.player2);
                 held.push_back(c);
             } else {
-                PlayLayer::releaseButton(c.button, c.player2);
+                this->handleButton(false, c.button, !c.player2);
                 held.erase(
                     std::remove_if(held.begin(), held.end(),
                         [&](Click& h) { return h.button == c.button && h.player2 == c.player2; }),
                     held.end()
                 );
             }
+            firing = false;
         };
 
         if (mode() == "cos") {
@@ -146,10 +141,6 @@ class $modify(PlayLayer) {
     }
     void loadLastCheckpoint() {
         PlayLayer::loadLastCheckpoint();
-        clear(this);
-    }
-    void removeLastCheckpoint() {
-        PlayLayer::removeLastCheckpoint();
         clear(this);
     }
 };
